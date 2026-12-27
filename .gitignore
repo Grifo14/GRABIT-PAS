@@ -1,0 +1,37 @@
+# IDE / Editor
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Android / Gradle / Kotlin
+.gradle/
+.kotlin/
+**/build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Web / Backend (geral)
+node_modules/
+dist/
+out/
+bin/
+obj/
+vendor/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.env.local
+.env.*.local
+*.sqlite
+*.db
+*.log
