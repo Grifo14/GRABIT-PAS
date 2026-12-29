@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "820052772859",
+    "project_id": "grabit-508ba",
+    "storage_bucket": "grabit-508ba.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:820052772859:android:f05a521885462d330fad5e",
+        "android_client_info": {
+          "package_name": "com.example.grabt"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC4eJaOZto6gglsgh3sm_W_-5r7fq5nfJ8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

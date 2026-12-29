@@ -24,10 +24,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-import com.example.grabt.model.Delivery
+import com.example.grabt.auth.AuthManager
 import com.example.grabt.dao.ClientDao
 import com.example.grabt.dao.DeliveryDao
 import com.example.grabt.dao.RestaurantDao
+import com.example.grabt.model.Delivery
 
 @Composable
 fun DeliverySignInScreen(
@@ -38,6 +39,7 @@ fun DeliverySignInScreen(
 ) {
     var currentStep by remember { mutableStateOf(1) }
     var errorMessage by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
 
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
@@ -69,27 +71,34 @@ fun DeliverySignInScreen(
         if (currentStep == 1) {
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nome Completo") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
             OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
+            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (mín. 6 caracteres)") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
 
             Button(
                 onClick = {
-                    if (name.isNotBlank() && email.isNotBlank() && password.isNotBlank()) {
-                        coroutineScope.launch(Dispatchers.IO) {
-                            // BLOQUEIO ANTI-DUPLICADOS!
-                            val existsClient = clientDao?.checkEmail(email) != null
-                            val existsDelivery = deliveryDao?.checkEmail(email) != null
-                            val existsRestaurant = restaurantDao?.checkEmail(email) != null
+                    val cleanEmail = email.trim()
+                    if (name.isBlank() || cleanEmail.isBlank() || password.isBlank()) {
+                        errorMessage = "Falta preencher alguns campos!"
+                        return@Button
+                    }
+                    if (password.length < 6) {
+                        errorMessage = "A password deve ter pelo menos 6 caracteres."
+                        return@Button
+                    }
 
-                            withContext(Dispatchers.Main) {
-                                if (existsClient || existsDelivery || existsRestaurant) {
-                                    errorMessage = "Este email já está registado na GRAB!T!"
-                                } else {
-                                    errorMessage = ""
-                                    currentStep = 2
-                                }
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val existsClient = clientDao?.checkEmail(cleanEmail) != null
+                        val existsDelivery = deliveryDao?.checkEmail(cleanEmail) != null
+                        val existsRestaurant = restaurantDao?.checkEmail(cleanEmail) != null
+
+                        withContext(Dispatchers.Main) {
+                            if (existsClient || existsDelivery || existsRestaurant) {
+                                errorMessage = "Este email já está registado na GRAB!T!"
+                            } else {
+                                errorMessage = ""
+                                currentStep = 2
                             }
                         }
-                    } else { errorMessage = "Falta preencher alguns campos!" }
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = buttonColor), border = BorderStroke(2.dp, buttonBorderColor)
@@ -101,22 +110,48 @@ fun DeliverySignInScreen(
             OutlinedTextField(value = vehicle, onValueChange = { vehicle = it }, label = { Text("Veículo (Ex: Mota, Bicicleta)") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
 
             Button(
+                enabled = !isLoading,
                 onClick = {
-                    if (phone.isNotBlank() && vehicle.isNotBlank()) {
-                        errorMessage = ""
-                        coroutineScope.launch(Dispatchers.IO) {
-                            val newDelivery = Delivery(name = name, email = email, password = password, phone = phone, vehicle = vehicle)
-                            deliveryDao?.insert(newDelivery)
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(context, "Estafeta registado com sucesso!", Toast.LENGTH_LONG).show()
-                                onNavigateBack()
+                    if (phone.isBlank() || vehicle.isBlank()) {
+                        errorMessage = "Falta preencher Telemóvel e Veículo!"
+                        return@Button
+                    }
+
+                    errorMessage = ""
+                    isLoading = true
+                    val cleanEmail = email.trim()
+
+                    // Register courier account in Firebase Auth first
+                    AuthManager.signUp(
+                        email = cleanEmail,
+                        password = password,
+                        onSuccess = { _ ->
+                            // Save profile (will call Laravel API in Step 4)
+                            coroutineScope.launch(Dispatchers.IO) {
+                                val newDelivery = Delivery(
+                                    name = name.trim(),
+                                    email = cleanEmail,
+                                    password = password,
+                                    phone = phone.trim(),
+                                    vehicle = vehicle.trim()
+                                )
+                                deliveryDao?.insert(newDelivery)
+                                withContext(Dispatchers.Main) {
+                                    isLoading = false
+                                    Toast.makeText(context, "Estafeta registado com sucesso!", Toast.LENGTH_LONG).show()
+                                    onNavigateBack()
+                                }
                             }
+                        },
+                        onError = { message ->
+                            isLoading = false
+                            errorMessage = message
                         }
-                    } else { errorMessage = "Falta preencher Telemóvel e Veículo!" }
+                    )
                 },
                 modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = buttonColor), border = BorderStroke(2.dp, buttonBorderColor)
-            ) { Text("Finalizar Registo", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = titleColor) }
+            ) { Text(if (isLoading) "A registar..." else "Finalizar Registo", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = titleColor) }
         }
 
         if (errorMessage.isNotEmpty()) {
@@ -136,10 +171,5 @@ fun DeliverySignInScreen(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun DeliverySignInScreenPreview() {
-    DeliverySignInScreen(
-        clientDao = null,
-        deliveryDao = null,
-        restaurantDao = null,
-        onNavigateBack = {}
-    )
+    DeliverySignInScreen(clientDao = null, deliveryDao = null, restaurantDao = null, onNavigateBack = {})
 }

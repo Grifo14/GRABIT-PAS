@@ -22,10 +22,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+import com.example.grabt.UserSession
+import com.example.grabt.auth.AuthManager
 import com.example.grabt.dao.ClientDao
 import com.example.grabt.dao.DeliveryDao
 import com.example.grabt.dao.RestaurantDao
-import com.example.grabt.UserSession
 
 @Composable
 fun LoginScreen(
@@ -37,6 +38,7 @@ fun LoginScreen(
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf("") }
+    var isLoading by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
     val backgroundColor = Color(0xFFEBE4CF)
@@ -45,19 +47,35 @@ fun LoginScreen(
     val buttonBorderColor = Color.Black
 
     Column(
-        modifier = Modifier.fillMaxSize().background(backgroundColor).padding(32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(backgroundColor)
+            .padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text(text = "Iniciar Sessão", fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, color = titleColor, modifier = Modifier.padding(bottom = 32.dp))
+        Text(
+            text = "Iniciar Sessão",
+            fontSize = 32.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = titleColor,
+            modifier = Modifier.padding(bottom = 32.dp)
+        )
 
         OutlinedTextField(
             value = email,
             onValueChange = { email = it },
             label = { Text("Email") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = titleColor, unfocusedBorderColor = titleColor, focusedTextColor = titleColor, unfocusedTextColor = titleColor)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = titleColor,
+                unfocusedBorderColor = titleColor,
+                focusedTextColor = titleColor,
+                unfocusedTextColor = titleColor
+            )
         )
 
         OutlinedTextField(
@@ -66,57 +84,111 @@ fun LoginScreen(
             label = { Text("Password") },
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = titleColor, unfocusedBorderColor = titleColor, focusedTextColor = titleColor, unfocusedTextColor = titleColor)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 32.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = titleColor,
+                unfocusedBorderColor = titleColor,
+                focusedTextColor = titleColor,
+                unfocusedTextColor = titleColor
+            )
         )
 
         Button(
+            enabled = !isLoading,
             onClick = {
-                if (email.isNotBlank() && password.isNotBlank()) {
-                    coroutineScope.launch(Dispatchers.IO) {
-
-                        // 1. Tenta Cliente
-                        val isClient = clientDao?.login(email, password)
-                        if (isClient != null) {
-                            UserSession.currentClientId = isClient.id
-                            withContext(Dispatchers.Main) {
-                                navController.navigate("client_home") { popUpTo("initial_screen") { inclusive = false } }
-                            }
-                            return@launch
-                        }
-
-                        // 2. Tenta Estafeta
-                        val isDelivery = deliveryDao?.login(email, password)
-                        if (isDelivery != null) {
-                            UserSession.currentDeliveryId = isDelivery.id // GRAVA O ID!
-                            withContext(Dispatchers.Main) {
-                                navController.navigate("delivery_home") { popUpTo("initial_screen") { inclusive = false } }
-                            }
-                            return@launch
-                        }
-
-                        // 3. Tenta Restaurante
-                        val isRestaurant = restaurantDao?.login(email, password)
-                        if (isRestaurant != null) {
-                            UserSession.currentRestaurantId = isRestaurant.id
-                            withContext(Dispatchers.Main) {
-                                navController.navigate("restaurant_home") { popUpTo("initial_screen") { inclusive = false } }
-                            }
-                            return@launch
-                        }
-
-                        withContext(Dispatchers.Main) { errorMessage = "Email ou password incorretos!" }
-                    }
-                } else {
+                val cleanEmail = email.trim()
+                if (cleanEmail.isBlank() || password.isBlank()) {
                     errorMessage = "Preenche o email e a password."
+                    return@Button
                 }
+
+                errorMessage = ""
+                isLoading = true
+
+                // Authenticate email and password with Firebase Auth
+                AuthManager.signIn(
+                    email = cleanEmail,
+                    password = password,
+                    onSuccess = { uid ->
+                        UserSession.firebaseUid = uid
+
+                        // Identify user role and profile (will be replaced by Laravel API in Step 4)
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val client = clientDao?.checkEmail(cleanEmail)
+                            if (client != null) {
+                                UserSession.currentClientId = client.id
+                                UserSession.userRole = "Cl"
+                                withContext(Dispatchers.Main) {
+                                    isLoading = false
+                                    navController.navigate("client_home") {
+                                        popUpTo("initial_screen") { inclusive = false }
+                                    }
+                                }
+                                return@launch
+                            }
+
+                            val delivery = deliveryDao?.checkEmail(cleanEmail)
+                            if (delivery != null) {
+                                UserSession.currentDeliveryId = delivery.id
+                                UserSession.userRole = "Est"
+                                withContext(Dispatchers.Main) {
+                                    isLoading = false
+                                    navController.navigate("delivery_home") {
+                                        popUpTo("initial_screen") { inclusive = false }
+                                    }
+                                }
+                                return@launch
+                            }
+
+                            val restaurant = restaurantDao?.checkEmail(cleanEmail)
+                            if (restaurant != null) {
+                                UserSession.currentRestaurantId = restaurant.id
+                                UserSession.userRole = "Emp"
+                                withContext(Dispatchers.Main) {
+                                    isLoading = false
+                                    navController.navigate("restaurant_home") {
+                                        popUpTo("initial_screen") { inclusive = false }
+                                    }
+                                }
+                                return@launch
+                            }
+
+                            withContext(Dispatchers.Main) {
+                                isLoading = false
+                                errorMessage = "Perfil não encontrado. Cria conta na app primeiro."
+                            }
+                        }
+                    },
+                    onError = { message ->
+                        isLoading = false
+                        errorMessage = message
+                    }
+                )
             },
-            modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = buttonColor), border = BorderStroke(2.dp, buttonBorderColor)
-        ) { Text("Entrar", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = titleColor) }
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(60.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
+            border = BorderStroke(2.dp, buttonBorderColor)
+        ) {
+            Text(
+                text = if (isLoading) "A entrar..." else "Entrar",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = titleColor
+            )
+        }
 
         if (errorMessage.isNotEmpty()) {
-            Text(text = errorMessage, color = Color(0xFFD32F2F), fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 16.dp))
+            Text(
+                text = errorMessage,
+                color = Color(0xFFD32F2F),
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(top = 16.dp)
+            )
         }
 
         Spacer(modifier = Modifier.weight(1f))
@@ -131,4 +203,11 @@ fun LoginScreen(
 
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
-fun LoginScreenPreview() { LoginScreen(navController = rememberNavController(), clientDao = null, deliveryDao = null, restaurantDao = null) }
+fun LoginScreenPreview() {
+    LoginScreen(
+        navController = rememberNavController(),
+        clientDao = null,
+        deliveryDao = null,
+        restaurantDao = null
+    )
+}
