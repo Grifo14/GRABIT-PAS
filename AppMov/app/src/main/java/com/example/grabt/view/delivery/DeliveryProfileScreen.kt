@@ -20,20 +20,41 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.grabt.R
-import com.example.grabt.dao.DeliveryDao
-import com.example.grabt.dao.OrderDao
+import com.example.grabt.UserSession
+import com.example.grabt.auth.AuthManager
+import com.example.grabt.network.RetrofitClient
 
 @Composable
-fun DeliveryProfileScreen(navController: NavController, deliveryDao: DeliveryDao, orderDao: OrderDao, deliveryId: Int) {
-    val delivery by deliveryDao.getDeliveryById(deliveryId).collectAsState(initial = null)
-    val earnings by orderDao.getDeliveryEarnings(deliveryId).collectAsState(initial = 0.0)
+fun DeliveryProfileScreen(navController: NavController, deliveryId: Int) {
+    var name by remember { mutableStateOf("A carregar...") }
+    var vehicle by remember { mutableStateOf("...") }
+    var earnings by remember { mutableStateOf(0.0) }
+
+    // Fetch courier profile and total earnings from Laravel Web API
+    LaunchedEffect(deliveryId) {
+        if (deliveryId > 0) {
+            try {
+                val response = RetrofitClient.api.getDeliveryById(deliveryId)
+                if (response.isSuccessful && response.body() != null) {
+                    val data = response.body()!!
+                    name = data.delivery.name
+                    vehicle = data.delivery.vehicle
+                    earnings = data.earnings
+                }
+            } catch (_: Exception) { }
+        }
+    }
 
     DeliveryProfileContent(
-        name = delivery?.name ?: "A carregar...",
-        vehicle = delivery?.vehicle ?: "...",
-        earnings = earnings ?: 0.0,
+        name = name,
+        vehicle = vehicle,
+        earnings = earnings,
         onNavigateHome = { navController.navigate("delivery_home") { popUpTo(0) } },
-        onLogoutClick = { navController.navigate("initial_screen") { popUpTo(0) } }
+        onLogoutClick = {
+            AuthManager.signOut()
+            UserSession.clear()
+            navController.navigate("initial_screen") { popUpTo(0) }
+        }
     )
 }
 
@@ -50,7 +71,7 @@ fun DeliveryProfileContent(
         bottomBar = {
             NavigationBar(containerColor = cardColor, modifier = Modifier.border(BorderStroke(2.dp, darkColor))) {
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_delivery), contentDescription = "Painel", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Entregas", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateHome() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
-                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { /* Já estamos aqui */ }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
+                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
             }
         }
     ) { innerPadding ->
@@ -95,7 +116,7 @@ fun DeliveryProfileScreenPreview() {
     DeliveryProfileContent(
         name = "Alexandre Silva",
         vehicle = "Mota Honda PCX (Preta)",
-        earnings = 28.50, // 15 entregas feitas x 1.90€
+        earnings = 28.50,
         onNavigateHome = {},
         onLogoutClick = {}
     )

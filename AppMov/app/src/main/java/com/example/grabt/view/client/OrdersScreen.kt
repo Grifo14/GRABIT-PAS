@@ -20,40 +20,47 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.grabt.R
-import com.example.grabt.dao.OrderDao
-import com.example.grabt.dao.RestaurantDao
-import com.example.grabt.model.Order
-import com.example.grabt.model.Restaurant
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.example.grabt.network.OrderDto
+import com.example.grabt.network.RestaurantDto
+import com.example.grabt.network.RetrofitClient
 
 @Composable
 fun OrdersScreen(
     navController: NavController,
-    orderDao: OrderDao,
-    restaurantDao: RestaurantDao,
     clientId: Int
 ) {
-    val allOrders by orderDao.getOrdersForClient(clientId).collectAsState(initial = emptyList())
-    val allRestaurants by restaurantDao.getAllRestaurants().collectAsState(initial = emptyList())
+    var allOrders by remember { mutableStateOf<List<OrderDto>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
 
-    val activeOrders = allOrders.filter { it.estado != "Entregue" && it.estado != "Cancelado" }
-    val pastOrders = allOrders.filter { it.estado == "Entregue" || it.estado == "Cancelado" }
+    // Fetch client order history from Laravel Web API
+    LaunchedEffect(clientId) {
+        if (clientId > 0) {
+            try {
+                val response = RetrofitClient.api.getClientOrders(clientId)
+                if (response.isSuccessful && response.body() != null) {
+                    allOrders = response.body()!!
+                }
+            } catch (_: Exception) { }
+        }
+        isLoading = false
+    }
+
+    val activeOrders = allOrders.filter { it.status != "Entregue" && it.status != "Cancelado" }
+    val pastOrders = allOrders.filter { it.status == "Entregue" || it.status == "Cancelado" }
 
     OrdersScreenContent(
         activeOrders = activeOrders,
         pastOrders = pastOrders,
-        restaurants = allRestaurants,
+        isLoading = isLoading,
         onBackClick = { navController.popBackStack() }
     )
 }
 
 @Composable
 fun OrdersScreenContent(
-    activeOrders: List<Order>,
-    pastOrders: List<Order>,
-    restaurants: List<Restaurant>,
+    activeOrders: List<OrderDto>,
+    pastOrders: List<OrderDto>,
+    isLoading: Boolean = false,
     onBackClick: () -> Unit
 ) {
     val backgroundColor = Color(0xFFEBE4CF)
@@ -77,36 +84,42 @@ fun OrdersScreenContent(
             Text(text = "Os Teus Pedidos", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 32.dp)
-        ) {
-            item {
-                Text("Em Curso", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.padding(bottom = 16.dp))
+        if (isLoading) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = darkColor)
             }
-
-            if (activeOrders.isEmpty()) {
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 32.dp)
+            ) {
                 item {
-                    Text("Não tens pedidos a decorrer de momento.", color = darkColor.copy(alpha = 0.6f), fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp), fontSize = 14.sp)
+                    Text("Em Curso", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.padding(bottom = 16.dp))
                 }
-            } else {
-                items(activeOrders) { order ->
-                    OrderCardDynamic(order = order, restaurants = restaurants, darkColor = darkColor, cardColor = cardColor)
+
+                if (activeOrders.isEmpty()) {
+                    item {
+                        Text("Não tens pedidos a decorrer de momento.", color = darkColor.copy(alpha = 0.6f), fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 24.dp), fontSize = 14.sp)
+                    }
+                } else {
+                    items(activeOrders) { order ->
+                        OrderCardDynamic(order = order, darkColor = darkColor, cardColor = cardColor)
+                    }
+                    item { Spacer(modifier = Modifier.height(24.dp)) }
                 }
-                item { Spacer(modifier = Modifier.height(24.dp)) }
-            }
 
-            item {
-                Text("Histórico", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.padding(bottom = 16.dp))
-            }
-
-            if (pastOrders.isEmpty()) {
                 item {
-                    Text("Ainda não tens histórico de encomendas finalizadas.", color = darkColor.copy(alpha = 0.6f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Histórico", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.padding(bottom = 16.dp))
                 }
-            } else {
-                items(pastOrders) { order ->
-                    OrderCardDynamic(order = order, restaurants = restaurants, darkColor = darkColor, cardColor = cardColor)
+
+                if (pastOrders.isEmpty()) {
+                    item {
+                        Text("Ainda não tens histórico de encomendas finalizadas.", color = darkColor.copy(alpha = 0.6f), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                } else {
+                    items(pastOrders) { order ->
+                        OrderCardDynamic(order = order, darkColor = darkColor, cardColor = cardColor)
+                    }
                 }
             }
         }
@@ -114,23 +127,23 @@ fun OrdersScreenContent(
 }
 
 @Composable
-fun OrderCardDynamic(order: Order, restaurants: List<Restaurant>, darkColor: Color, cardColor: Color) {
-    val restaurantName = restaurants.find { it.id == order.restauranteId }?.nome ?: "Restaurante GRAB!T"
-    val timeString = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()).format(Date(order.dataHora))
+fun OrderCardDynamic(order: OrderDto, darkColor: Color, cardColor: Color) {
+    val restaurantName = order.restaurant?.name ?: "Restaurante GRAB!T"
+    val timeString = order.orderedAt ?: "Agora"
 
-    // CORES DINÂMICAS BASEADAS NO ESTADO REAL
-    val statusColor = when (order.estado) {
-        "Pendente", "A Preparar" -> Color(0xFFD32F2F) // Vermelho
-        "A Aguardar Estafeta", "Em Caminho" -> Color(0xFFF57C00) // Laranja
-        "Entregue" -> Color(0xFF388E3C) // Verde
+    // Dynamic badge color based on order status
+    val statusColor = when (order.status) {
+        "Pendente", "A Preparar" -> Color(0xFFD32F2F)
+        "A Aguardar Estafeta", "Em Caminho" -> Color(0xFFF57C00)
+        "Entregue" -> Color(0xFF388E3C)
         else -> darkColor
     }
 
-    val logoResource = when (order.restauranteId) {
-        1 -> R.drawable.logo_mcd
-        2 -> R.drawable.logo_kfc
-        3 -> R.drawable.logo_bk
-        4 -> R.drawable.logo_pizzahut
+    val logoResource = when (restaurantName.lowercase()) {
+        "mcdonald's", "mcdonalds" -> R.drawable.logo_mcd
+        "kfc" -> R.drawable.logo_kfc
+        "burger king" -> R.drawable.logo_bk
+        "pizza hut" -> R.drawable.logo_pizzahut
         else -> R.drawable.logo_grabit
     }
 
@@ -148,27 +161,26 @@ fun OrderCardDynamic(order: Order, restaurants: List<Restaurant>, darkColor: Col
 
         Column(modifier = Modifier.weight(1f)) {
             Text(text = restaurantName, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
-            Text(text = timeString, fontSize = 13.sp, color = darkColor.copy(alpha = 0.7f), fontWeight = FontWeight.Bold)
+            Text(text = timeString, fontSize = 12.sp, color = darkColor.copy(alpha = 0.7f), fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(6.dp))
-            Text(text = String.format("%.2f €", order.valorTotal), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
+            Text(text = String.format("%.2f €", order.totalPrice), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
         }
 
         Box(
             modifier = Modifier.border(BorderStroke(2.dp, statusColor), shape = RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp),
             contentAlignment = Alignment.Center
         ) {
-            Text(text = order.estado, color = statusColor, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+            Text(text = order.status, color = statusColor, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
         }
     }
 }
 
-@Preview(showBackground = true)
+@Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun OrdersScreenPreview() {
     OrdersScreenContent(
-        activeOrders = listOf(Order(id = 1, clienteId = 1, restauranteId = 3, valorTotal = 14.20, estado = "A Preparar")),
-        pastOrders = listOf(Order(id = 2, clienteId = 1, restauranteId = 1, valorTotal = 18.50, estado = "Entregue")),
-        restaurants = emptyList(),
+        activeOrders = listOf(OrderDto(id = 1, totalPrice = 14.20, status = "A Preparar", restaurant = RestaurantDto(name = "Burger King"))),
+        pastOrders = listOf(OrderDto(id = 2, totalPrice = 18.50, status = "Entregue", restaurant = RestaurantDto(name = "McDonald's"))),
         onBackClick = {}
     )
 }

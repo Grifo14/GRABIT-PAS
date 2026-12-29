@@ -24,17 +24,11 @@ import kotlinx.coroutines.withContext
 
 import com.example.grabt.UserSession
 import com.example.grabt.auth.AuthManager
-import com.example.grabt.dao.ClientDao
-import com.example.grabt.dao.DeliveryDao
-import com.example.grabt.dao.RestaurantDao
+import com.example.grabt.network.LoginRequest
+import com.example.grabt.network.RetrofitClient
 
 @Composable
-fun LoginScreen(
-    navController: NavController,
-    clientDao: ClientDao?,
-    deliveryDao: DeliveryDao?,
-    restaurantDao: RestaurantDao?
-) {
+fun LoginScreen(navController: NavController) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf("") }
@@ -66,10 +60,9 @@ fun LoginScreen(
             value = email,
             onValueChange = { email = it },
             label = { Text("Email") },
+            singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 16.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = titleColor,
                 unfocusedBorderColor = titleColor,
@@ -82,11 +75,10 @@ fun LoginScreen(
             value = password,
             onValueChange = { password = it },
             label = { Text("Password") },
+            singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 32.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = titleColor,
                 unfocusedBorderColor = titleColor,
@@ -107,57 +99,57 @@ fun LoginScreen(
                 errorMessage = ""
                 isLoading = true
 
-                // Authenticate email and password with Firebase Auth
+                // Step 1: Validate credentials in Firebase Auth
                 AuthManager.signIn(
                     email = cleanEmail,
                     password = password,
                     onSuccess = { uid ->
-                        UserSession.firebaseUid = uid
-
-                        // Identify user role and profile (will be replaced by Laravel API in Step 4)
+                        // Step 2: Fetch user role and profile ID from Laravel Web API
                         coroutineScope.launch(Dispatchers.IO) {
-                            val client = clientDao?.checkEmail(cleanEmail)
-                            if (client != null) {
-                                UserSession.currentClientId = client.id
-                                UserSession.userRole = "Cl"
+                            try {
+                                val response = RetrofitClient.api.login(
+                                    LoginRequest(firebaseUid = uid, email = cleanEmail)
+                                )
                                 withContext(Dispatchers.Main) {
                                     isLoading = false
-                                    navController.navigate("client_home") {
-                                        popUpTo("initial_screen") { inclusive = false }
+                                    if (response.isSuccessful && response.body() != null) {
+                                        val authData = response.body()!!
+                                        val profileId = authData.profileId ?: -1
+
+                                        UserSession.clear()
+                                        UserSession.firebaseUid = uid
+                                        UserSession.userRole = authData.role
+
+                                        when (authData.role) {
+                                            "Cl" -> {
+                                                UserSession.currentClientId = profileId
+                                                navController.navigate("client_home") {
+                                                    popUpTo("initial_screen") { inclusive = false }
+                                                }
+                                            }
+                                            "Emp" -> {
+                                                UserSession.currentRestaurantId = profileId
+                                                navController.navigate("restaurant_home") {
+                                                    popUpTo("initial_screen") { inclusive = false }
+                                                }
+                                            }
+                                            "Est" -> {
+                                                UserSession.currentDeliveryId = profileId
+                                                navController.navigate("delivery_home") {
+                                                    popUpTo("initial_screen") { inclusive = false }
+                                                }
+                                            }
+                                            else -> errorMessage = "Tipo de conta não suportado na app."
+                                        }
+                                    } else {
+                                        errorMessage = "Conta não encontrada na base de dados."
                                     }
                                 }
-                                return@launch
-                            }
-
-                            val delivery = deliveryDao?.checkEmail(cleanEmail)
-                            if (delivery != null) {
-                                UserSession.currentDeliveryId = delivery.id
-                                UserSession.userRole = "Est"
+                            } catch (e: Exception) {
                                 withContext(Dispatchers.Main) {
                                     isLoading = false
-                                    navController.navigate("delivery_home") {
-                                        popUpTo("initial_screen") { inclusive = false }
-                                    }
+                                    errorMessage = "Erro ao ligar ao servidor Laravel."
                                 }
-                                return@launch
-                            }
-
-                            val restaurant = restaurantDao?.checkEmail(cleanEmail)
-                            if (restaurant != null) {
-                                UserSession.currentRestaurantId = restaurant.id
-                                UserSession.userRole = "Emp"
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    navController.navigate("restaurant_home") {
-                                        popUpTo("initial_screen") { inclusive = false }
-                                    }
-                                }
-                                return@launch
-                            }
-
-                            withContext(Dispatchers.Main) {
-                                isLoading = false
-                                errorMessage = "Perfil não encontrado. Cria conta na app primeiro."
                             }
                         }
                     },
@@ -167,9 +159,7 @@ fun LoginScreen(
                     }
                 )
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(60.dp),
+            modifier = Modifier.fillMaxWidth().height(60.dp),
             shape = RoundedCornerShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = buttonColor),
             border = BorderStroke(2.dp, buttonBorderColor)
@@ -204,10 +194,5 @@ fun LoginScreen(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun LoginScreenPreview() {
-    LoginScreen(
-        navController = rememberNavController(),
-        clientDao = null,
-        deliveryDao = null,
-        restaurantDao = null
-    )
+    LoginScreen(navController = rememberNavController())
 }

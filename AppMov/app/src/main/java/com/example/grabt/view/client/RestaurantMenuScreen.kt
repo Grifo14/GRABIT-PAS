@@ -22,39 +22,54 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.grabt.R
-import com.example.grabt.dao.ProductDao
-import com.example.grabt.model.Product
+import com.example.grabt.network.ProductDto
+import com.example.grabt.network.RetrofitClient
 import com.example.grabt.viewmodel.CartViewModel
 
 @Composable
 fun RestaurantMenuScreen(
     navController: NavController,
     restaurantId: Int,
-    cartViewModel: CartViewModel,
-    productDao: ProductDao
+    cartViewModel: CartViewModel
 ) {
-    val products by productDao.getProductsByRestaurant(restaurantId).collectAsState(initial = emptyList())
-    val cartItems by cartViewModel.cartItems.collectAsState()
+    var products by remember { mutableStateOf<List<ProductDto>>(emptyList()) }
+    var restaurantName by remember { mutableStateOf("Restaurante GRAB!T") }
+    var restaurantRating by remember { mutableStateOf(4.6) }
+    var isLoading by remember { mutableStateOf(true) }
 
-    // CORREÇÃO: O subtotal agora escuta a mudança de quantidade do LiveData ao vivo!
+    val cartItems by cartViewModel.cartItems.collectAsState()
     val subtotal = cartItems.sumOf { it.precoUnitario * it.quantidade }
 
-    val restaurantName = when (restaurantId) {
-        1 -> "McDonald's"
-        2 -> "KFC"
-        3 -> "Burger King"
-        4 -> "Pizza Hut"
-        else -> "Restaurante GRAB!T"
+    // Fetch restaurant info and menu products from Laravel Web API
+    LaunchedEffect(restaurantId) {
+        try {
+            val detailRes = RetrofitClient.api.getRestaurantById(restaurantId)
+            if (detailRes.isSuccessful && detailRes.body() != null) {
+                val rest = detailRes.body()!!.restaurant
+                restaurantName = rest.name
+                restaurantRating = rest.rating
+            }
+            val prodRes = RetrofitClient.api.getRestaurantProducts(restaurantId)
+            if (prodRes.isSuccessful && prodRes.body() != null) {
+                products = prodRes.body()!!
+            }
+        } catch (_: Exception) {
+            // Keep default values if server is unreachable
+        } finally {
+            isLoading = false
+        }
     }
 
     RestaurantMenuContent(
         restaurantName = restaurantName,
+        restaurantRating = restaurantRating,
         products = products,
         subtotal = subtotal,
+        isLoading = isLoading,
         onBackClick = { navController.popBackStack() },
         onViewCartClick = { navController.navigate("cart_screen") },
         onAddProductClick = { product ->
-            cartViewModel.addItem(product.id, product.restauranteId, product.nome, product.preco)
+            cartViewModel.addItem(product.id, product.restaurantId, product.name, product.price)
         }
     )
 }
@@ -62,11 +77,13 @@ fun RestaurantMenuScreen(
 @Composable
 fun RestaurantMenuContent(
     restaurantName: String,
-    products: List<Product>,
+    restaurantRating: Double = 4.6,
+    products: List<ProductDto>,
     subtotal: Double,
+    isLoading: Boolean = false,
     onBackClick: () -> Unit,
     onViewCartClick: () -> Unit,
-    onAddProductClick: (Product) -> Unit
+    onAddProductClick: (ProductDto) -> Unit
 ) {
     val backgroundColor = Color(0xFFEBE4CF)
     val darkColor = Color(0xFF262630)
@@ -128,7 +145,7 @@ fun RestaurantMenuContent(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = restaurantName, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
-                    Text(text = "⭐ 4.6 • Aberto até às 00:00", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = darkColor.copy(alpha = 0.7f))
+                    Text(text = "⭐ $restaurantRating • Aberto até às 00:00", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = darkColor.copy(alpha = 0.7f))
                 }
 
                 Image(
@@ -147,7 +164,11 @@ fun RestaurantMenuContent(
                 modifier = Modifier.padding(top = 24.dp, bottom = 16.dp)
             )
 
-            if (products.isEmpty()) {
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = darkColor)
+                }
+            } else if (products.isEmpty()) {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     Text(text = "Este restaurante está sem stock de momento...", fontWeight = FontWeight.Bold, color = darkColor.copy(alpha = 0.6f), fontSize = 14.sp)
                 }
@@ -173,7 +194,7 @@ fun RestaurantMenuContent(
 }
 
 @Composable
-fun ProductRowCard(product: Product, cardColor: Color, darkColor: Color, actionRed: Color, onAddClick: () -> Unit) {
+fun ProductRowCard(product: ProductDto, cardColor: Color, darkColor: Color, actionRed: Color, onAddClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().background(cardColor, shape = RoundedCornerShape(20.dp)).border(BorderStroke(2.dp, darkColor), shape = RoundedCornerShape(20.dp)).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -188,16 +209,17 @@ fun ProductRowCard(product: Product, cardColor: Color, darkColor: Color, actionR
         Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = product.nome, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
-            Text(text = product.descricao, fontSize = 11.sp, color = darkColor.copy(alpha = 0.8f), maxLines = 2, modifier = Modifier.padding(vertical = 4.dp))
-            Text(text = String.format("%.2f €", product.preco), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = actionRed)
+            Text(text = product.name, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
+            Text(text = product.description ?: "", fontSize = 11.sp, color = darkColor.copy(alpha = 0.8f), maxLines = 2, modifier = Modifier.padding(vertical = 4.dp))
+            Text(text = "${String.format("%.2f €", product.price)} • Stock: ${product.stock}", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = actionRed)
         }
 
         Spacer(modifier = Modifier.width(8.dp))
 
         IconButton(
             onClick = onAddClick,
-            modifier = Modifier.size(40.dp).background(actionRed, shape = RoundedCornerShape(12.dp)).border(BorderStroke(2.dp, darkColor), shape = RoundedCornerShape(12.dp))
+            enabled = product.stock > 0,
+            modifier = Modifier.size(40.dp).background(if (product.stock > 0) actionRed else Color.Gray, shape = RoundedCornerShape(12.dp)).border(BorderStroke(2.dp, darkColor), shape = RoundedCornerShape(12.dp))
         ) {
             Text("+", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
         }
@@ -208,7 +230,7 @@ fun ProductRowCard(product: Product, cardColor: Color, darkColor: Color, actionR
 @Composable
 fun RestaurantMenuScreenPreview() {
     val dummyProducts = listOf(
-        Product(id = 1, restauranteId = 1, nome = "Menu Big Mac", descricao = "Hambúrguer com carne real, alface e queijo.", preco = 7.50, stock = 10)
+        ProductDto(id = 1, restaurantId = 1, name = "Menu Big Mac", description = "Hambúrguer com carne real, alface e queijo.", price = 7.50, stock = 10)
     )
     RestaurantMenuContent(restaurantName = "McDonald's", products = dummyProducts, subtotal = 7.50, onBackClick = {}, onViewCartClick = {}, onAddProductClick = {})
 }

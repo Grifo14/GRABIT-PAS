@@ -25,18 +25,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 import com.example.grabt.auth.AuthManager
-import com.example.grabt.dao.ClientDao
-import com.example.grabt.dao.DeliveryDao
-import com.example.grabt.dao.RestaurantDao
-import com.example.grabt.model.Delivery
+import com.example.grabt.network.RegisterRequest
+import com.example.grabt.network.RetrofitClient
 
 @Composable
-fun DeliverySignInScreen(
-    clientDao: ClientDao?,
-    deliveryDao: DeliveryDao?,
-    restaurantDao: RestaurantDao?,
-    onNavigateBack: () -> Unit
-) {
+fun DeliverySignInScreen(onNavigateBack: () -> Unit) {
     var currentStep by remember { mutableStateOf(1) }
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
@@ -69,35 +62,20 @@ fun DeliverySignInScreen(
         Text(text = if (currentStep == 1) "Passo 1 de 2: Dados Pessoais" else "Passo 2 de 2: Detalhes de Trabalho", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = titleColor.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 32.dp))
 
         if (currentStep == 1) {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nome Completo") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (mín. 6 caracteres)") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nome Completo") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (mín. 6 caracteres)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
 
             Button(
                 onClick = {
                     val cleanEmail = email.trim()
                     if (name.isBlank() || cleanEmail.isBlank() || password.isBlank()) {
                         errorMessage = "Falta preencher alguns campos!"
-                        return@Button
-                    }
-                    if (password.length < 6) {
+                    } else if (password.length < 6) {
                         errorMessage = "A password deve ter pelo menos 6 caracteres."
-                        return@Button
-                    }
-
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val existsClient = clientDao?.checkEmail(cleanEmail) != null
-                        val existsDelivery = deliveryDao?.checkEmail(cleanEmail) != null
-                        val existsRestaurant = restaurantDao?.checkEmail(cleanEmail) != null
-
-                        withContext(Dispatchers.Main) {
-                            if (existsClient || existsDelivery || existsRestaurant) {
-                                errorMessage = "Este email já está registado na GRAB!T!"
-                            } else {
-                                errorMessage = ""
-                                currentStep = 2
-                            }
-                        }
+                    } else {
+                        errorMessage = ""
+                        currentStep = 2
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp),
@@ -106,8 +84,8 @@ fun DeliverySignInScreen(
         }
 
         if (currentStep == 2) {
-            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Telemóvel") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = vehicle, onValueChange = { vehicle = it }, label = { Text("Veículo (Ex: Mota, Bicicleta)") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
+            OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Telemóvel") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = vehicle, onValueChange = { vehicle = it }, label = { Text("Veículo (Ex: Mota, Bicicleta)") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
 
             Button(
                 enabled = !isLoading,
@@ -121,25 +99,39 @@ fun DeliverySignInScreen(
                     isLoading = true
                     val cleanEmail = email.trim()
 
-                    // Register courier account in Firebase Auth first
+                    // Step 1: Create account in Firebase Auth
                     AuthManager.signUp(
                         email = cleanEmail,
                         password = password,
-                        onSuccess = { _ ->
-                            // Save profile (will call Laravel API in Step 4)
+                        onSuccess = { uid ->
+                            // Step 2: Save courier profile in MySQL via Laravel API
                             coroutineScope.launch(Dispatchers.IO) {
-                                val newDelivery = Delivery(
-                                    name = name.trim(),
-                                    email = cleanEmail,
-                                    password = password,
-                                    phone = phone.trim(),
-                                    vehicle = vehicle.trim()
-                                )
-                                deliveryDao?.insert(newDelivery)
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    Toast.makeText(context, "Estafeta registado com sucesso!", Toast.LENGTH_LONG).show()
-                                    onNavigateBack()
+                                try {
+                                    val response = RetrofitClient.api.register(
+                                        RegisterRequest(
+                                            role = "Est",
+                                            name = name.trim(),
+                                            email = cleanEmail,
+                                            password = password,
+                                            firebaseUid = uid,
+                                            vehicle = vehicle.trim(),
+                                            phone = phone.trim()
+                                        )
+                                    )
+                                    withContext(Dispatchers.Main) {
+                                        isLoading = false
+                                        if (response.isSuccessful) {
+                                            Toast.makeText(context, "Estafeta registado com sucesso!", Toast.LENGTH_LONG).show()
+                                            onNavigateBack()
+                                        } else {
+                                            errorMessage = "Erro ao registar estafeta na API (${response.code()})."
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        isLoading = false
+                                        errorMessage = "Erro ao ligar ao servidor Laravel."
+                                    }
                                 }
                             }
                         },
@@ -171,5 +163,5 @@ fun DeliverySignInScreen(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun DeliverySignInScreenPreview() {
-    DeliverySignInScreen(clientDao = null, deliveryDao = null, restaurantDao = null, onNavigateBack = {})
+    DeliverySignInScreen(onNavigateBack = {})
 }

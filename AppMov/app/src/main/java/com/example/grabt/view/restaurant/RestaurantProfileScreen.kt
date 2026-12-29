@@ -20,29 +20,48 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.grabt.R
-import com.example.grabt.dao.RestaurantDao
-import com.example.grabt.model.Restaurant
+import com.example.grabt.UserSession
+import com.example.grabt.auth.AuthManager
+import com.example.grabt.network.LocationDto
+import com.example.grabt.network.LoginDto
+import com.example.grabt.network.RestaurantDto
+import com.example.grabt.network.RetrofitClient
 
 @Composable
 fun RestaurantProfileScreen(
     navController: NavController,
-    restaurantDao: RestaurantDao,
     restaurantId: Int
 ) {
-    val restaurant by restaurantDao.getRestaurantById(restaurantId).collectAsState(initial = null)
+    var restaurant by remember { mutableStateOf<RestaurantDto?>(null) }
+
+    // Fetch restaurant profile from Laravel Web API
+    LaunchedEffect(restaurantId) {
+        if (restaurantId > 0) {
+            try {
+                val response = RetrofitClient.api.getRestaurantById(restaurantId)
+                if (response.isSuccessful && response.body() != null) {
+                    restaurant = response.body()!!.restaurant
+                }
+            } catch (_: Exception) { }
+        }
+    }
 
     RestaurantProfileContent(
         restaurant = restaurant,
         onNavigateHome = { navController.navigate("restaurant_home") { popUpTo(0) } },
         onNavigateOrders = { navController.navigate("restaurant_orders") },
         onNavigateMenu = { navController.navigate("restaurant_menu_manager") },
-        onLogoutClick = { navController.navigate("initial_screen") { popUpTo(0) } }
+        onLogoutClick = {
+            AuthManager.signOut()
+            UserSession.clear()
+            navController.navigate("initial_screen") { popUpTo(0) }
+        }
     )
 }
 
 @Composable
 fun RestaurantProfileContent(
-    restaurant: Restaurant?,
+    restaurant: RestaurantDto?,
     onNavigateHome: () -> Unit,
     onNavigateOrders: () -> Unit,
     onNavigateMenu: () -> Unit,
@@ -59,7 +78,7 @@ fun RestaurantProfileContent(
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_home), contentDescription = "Painel", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Painel", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateHome() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_delivery), contentDescription = "Pedidos", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Pedidos", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateOrders() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_food), contentDescription = "Menu", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Menu", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateMenu() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
-                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { /* Já estamos aqui */ }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
+                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
             }
         }
     ) { innerPadding ->
@@ -77,9 +96,10 @@ fun RestaurantProfileContent(
                 }
                 Spacer(modifier = Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = restaurant?.nome ?: "A carregar...", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
-                    Text(text = restaurant?.email ?: "...", fontSize = 14.sp, color = darkColor.copy(alpha = 0.8f), fontWeight = FontWeight.Medium)
-                    Text(text = "${restaurant?.concelho ?: ""}, ${restaurant?.distrito ?: ""}", fontSize = 12.sp, color = darkColor.copy(alpha = 0.6f), fontWeight = FontWeight.Medium)
+                    Text(text = restaurant?.name ?: "A carregar...", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
+                    Text(text = restaurant?.login?.email ?: "...", fontSize = 14.sp, color = darkColor.copy(alpha = 0.8f), fontWeight = FontWeight.Medium)
+                    val cityLabel = restaurant?.location?.let { "${it.city}, ${it.district}" } ?: ""
+                    Text(text = cityLabel, fontSize = 12.sp, color = darkColor.copy(alpha = 0.6f), fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -92,12 +112,12 @@ fun RestaurantProfileContent(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(text = "Saldo Disponível para Levantamento", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = darkColor.copy(alpha = 0.8f))
-                Text(text = String.format("%.2f €", restaurant?.saldo ?: 0.0), fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.padding(vertical = 8.dp))
+                Text(text = String.format("%.2f €", restaurant?.balance ?: 0.0), fontSize = 40.sp, fontWeight = FontWeight.ExtraBold, color = darkColor, modifier = Modifier.padding(vertical = 8.dp))
 
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = { /* Lógica de levantar dinheiro */ },
+                    onClick = { },
                     colors = ButtonDefaults.buttonColors(containerColor = darkColor),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().height(50.dp)
@@ -126,7 +146,7 @@ fun RestaurantProfileContent(
 @Composable
 fun RestaurantProfilePreview() {
     RestaurantProfileContent(
-        restaurant = Restaurant(nome = "McDonald's", email = "mcd@grabt.com", password = "", rua = "Rua", codigoPostal = "1000", concelho = "Lisboa", distrito = "Lisboa", saldo = 145.50),
+        restaurant = RestaurantDto(name = "McDonald's", balance = 145.50, location = LocationDto(city = "Lisboa", district = "Lisboa"), login = LoginDto(email = "mcd@grabt.com")),
         onNavigateHome = {}, onNavigateOrders = {}, onNavigateMenu = {}, onLogoutClick = {}
     )
 }

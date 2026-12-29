@@ -23,36 +23,77 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.grabt.R
-import com.example.grabt.dao.ProductDao
-import com.example.grabt.model.Product
+import com.example.grabt.network.CreateProductRequest
+import com.example.grabt.network.ProductDto
+import com.example.grabt.network.RetrofitClient
+import com.example.grabt.network.UpdateStockRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun RestaurantMenuManagerScreen(
     navController: NavController,
-    productDao: ProductDao,
     restaurantId: Int
 ) {
-    val products by productDao.getProductsByRestaurant(restaurantId).collectAsState(initial = emptyList())
+    var products by remember { mutableStateOf<List<ProductDto>>(emptyList()) }
+    var refreshTrigger by remember { mutableStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
+
+    // Fetch restaurant products from Laravel Web API
+    LaunchedEffect(restaurantId, refreshTrigger) {
+        if (restaurantId > 0) {
+            try {
+                val response = RetrofitClient.api.getRestaurantProducts(restaurantId)
+                if (response.isSuccessful && response.body() != null) {
+                    products = response.body()!!
+                }
+            } catch (_: Exception) { }
+        }
+    }
 
     RestaurantMenuManagerContent(
         products = products,
         onNavigateHome = { navController.navigate("restaurant_home") { popUpTo(0) } },
         onNavigateOrders = { navController.navigate("restaurant_orders") },
-        onNavigateProfile = { navController.navigate("restaurant_profile") }, // ATUALIZADO
-        onAddProduct = { nome, desc, preco ->
+        onNavigateProfile = { navController.navigate("restaurant_profile") },
+        onAddProduct = { name, desc, price ->
             coroutineScope.launch(Dispatchers.IO) {
-                productDao.insert(Product(restauranteId = restaurantId, nome = nome, descricao = desc, preco = preco, stock = 0))
+                try {
+                    val request = CreateProductRequest(
+                        restaurantId = restaurantId,
+                        name = name,
+                        description = desc,
+                        price = price,
+                        stock = 0
+                    )
+                    val response = RetrofitClient.api.createProduct(request)
+                    if (response.isSuccessful) {
+                        withContext(Dispatchers.Main) { refreshTrigger++ }
+                    }
+                } catch (_: Exception) { }
             }
         },
         onDeleteProduct = { product ->
-            coroutineScope.launch(Dispatchers.IO) { productDao.delete(product) }
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val response = RetrofitClient.api.deleteProduct(product.id)
+                    if (response.isSuccessful) {
+                        withContext(Dispatchers.Main) { refreshTrigger++ }
+                    }
+                } catch (_: Exception) { }
+            }
         },
-        onUpdateStock = { produtoId, novoStock ->
-            if (novoStock >= 0) {
-                coroutineScope.launch(Dispatchers.IO) { productDao.updateStock(produtoId, novoStock) }
+        onUpdateStock = { productId, newStock ->
+            if (newStock >= 0) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val response = RetrofitClient.api.updateProductStock(productId, UpdateStockRequest(newStock))
+                        if (response.isSuccessful) {
+                            withContext(Dispatchers.Main) { refreshTrigger++ }
+                        }
+                    } catch (_: Exception) { }
+                }
             }
         }
     )
@@ -60,12 +101,12 @@ fun RestaurantMenuManagerScreen(
 
 @Composable
 fun RestaurantMenuManagerContent(
-    products: List<Product>,
+    products: List<ProductDto>,
     onNavigateHome: () -> Unit,
     onNavigateOrders: () -> Unit,
-    onNavigateProfile: () -> Unit, // ATUALIZADO
+    onNavigateProfile: () -> Unit,
     onAddProduct: (String, String, Double) -> Unit,
-    onDeleteProduct: (Product) -> Unit,
+    onDeleteProduct: (ProductDto) -> Unit,
     onUpdateStock: (Int, Int) -> Unit
 ) {
     val backgroundColor = Color(0xFFEBE4CF)
@@ -76,12 +117,12 @@ fun RestaurantMenuManagerContent(
     var showAddDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
-    var newNome by remember { mutableStateOf("") }
+    var newName by remember { mutableStateOf("") }
     var newDesc by remember { mutableStateOf("") }
-    var newPreco by remember { mutableStateOf("") }
+    var newPrice by remember { mutableStateOf("") }
 
     val filteredProducts = products.filter {
-        it.nome.contains(searchQuery, ignoreCase = true)
+        it.name.contains(searchQuery, ignoreCase = true)
     }
 
     if (showAddDialog) {
@@ -93,18 +134,18 @@ fun RestaurantMenuManagerContent(
             title = { Text("Adicionar Novo Prato", fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column {
-                    OutlinedTextField(value = newNome, onValueChange = { newNome = it }, label = { Text("Nome do Prato") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor))
-                    OutlinedTextField(value = newDesc, onValueChange = { newDesc = it }, label = { Text("Descrição Breve") }, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor))
-                    OutlinedTextField(value = newPreco, onValueChange = { newPreco = it }, label = { Text("Preço (€)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor))
+                    OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("Nome do Prato") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor))
+                    OutlinedTextField(value = newDesc, onValueChange = { newDesc = it }, label = { Text("Descrição Breve") }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor))
+                    OutlinedTextField(value = newPrice, onValueChange = { newPrice = it }, label = { Text("Preço (€)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor))
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    val precoFinal = newPreco.toDoubleOrNull() ?: 0.0
-                    if (newNome.isNotBlank()) {
-                        onAddProduct(newNome, newDesc, precoFinal)
+                    val finalPrice = newPrice.replace(",", ".").toDoubleOrNull() ?: 0.0
+                    if (newName.isNotBlank()) {
+                        onAddProduct(newName.trim(), newDesc.trim(), finalPrice)
                         showAddDialog = false
-                        newNome = ""; newDesc = ""; newPreco = ""
+                        newName = ""; newDesc = ""; newPrice = ""
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = actionRed)) { Text("Guardar", color = Color.White, fontWeight = FontWeight.Bold) }
             },
@@ -119,7 +160,7 @@ fun RestaurantMenuManagerContent(
             NavigationBar(containerColor = cardColor, modifier = Modifier.border(BorderStroke(2.dp, darkColor))) {
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_home), contentDescription = "Painel", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Painel", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateHome() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_delivery), contentDescription = "Pedidos", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Pedidos", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateOrders() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
-                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_food), contentDescription = "Menu", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Menu", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { /* Já estamos aqui */ }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
+                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_food), contentDescription = "Menu", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Menu", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onNavigateProfile() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
             }
         },
@@ -139,6 +180,7 @@ fun RestaurantMenuManagerContent(
                 OutlinedTextField(
                     value = searchQuery, onValueChange = { searchQuery = it },
                     placeholder = { Text("Procurar no menu...", fontWeight = FontWeight.Bold) },
+                    singleLine = true,
                     leadingIcon = { Icon(painter = painterResource(id = R.drawable.ic_search), contentDescription = "Pesquisar", tint = darkColor, modifier = Modifier.size(20.dp)) },
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = darkColor, unfocusedBorderColor = darkColor, focusedContainerColor = cardColor, unfocusedContainerColor = cardColor, focusedTextColor = darkColor, unfocusedTextColor = darkColor),
                     shape = RoundedCornerShape(50), modifier = Modifier.fillMaxWidth().height(56.dp).padding(bottom = 16.dp)
@@ -159,10 +201,10 @@ fun RestaurantMenuManagerContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(product.nome, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
-                            Text(product.descricao, fontSize = 13.sp, color = darkColor.copy(alpha = 0.8f))
+                            Text(product.name, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
+                            Text(product.description ?: "", fontSize = 13.sp, color = darkColor.copy(alpha = 0.8f))
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text(String.format("%.2f €", product.preco), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = actionRed)
+                            Text(String.format("%.2f €", product.price), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = actionRed)
                         }
 
                         Column(horizontalAlignment = Alignment.End) {
@@ -191,8 +233,8 @@ fun RestaurantMenuManagerContent(
 @Composable
 fun RestaurantMenuManagerPreview() {
     val dummyProducts = listOf(
-        Product(id = 1, restauranteId = 1, nome = "Burger Rústico", descricao = "Carne dupla com queijo cheddar.", preco = 8.50, stock = 12),
-        Product(id = 2, restauranteId = 1, nome = "Batatas Supremas", descricao = "Batatas rústicas com bacon.", preco = 3.20, stock = 0)
+        ProductDto(id = 1, restaurantId = 1, name = "Burger Rústico", description = "Carne dupla com queijo cheddar.", price = 8.50, stock = 12),
+        ProductDto(id = 2, restaurantId = 1, name = "Batatas Supremas", description = "Batatas rústicas com bacon.", price = 3.20, stock = 0)
     )
-    RestaurantMenuManagerContent(products = dummyProducts, onNavigateHome = {}, onNavigateOrders = {}, onNavigateProfile = {}, onAddProduct = {_,_,_->}, onDeleteProduct = {}, onUpdateStock = {_,_->})
+    RestaurantMenuManagerContent(products = dummyProducts, onNavigateHome = {}, onNavigateOrders = {}, onNavigateProfile = {}, onAddProduct = { _, _, _ -> }, onDeleteProduct = {}, onUpdateStock = { _, _ -> })
 }

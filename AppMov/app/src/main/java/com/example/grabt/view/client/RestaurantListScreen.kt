@@ -24,19 +24,51 @@ import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.navigation.compose.rememberNavController
 import com.example.grabt.R
-import com.example.grabt.model.Restaurant
+import com.example.grabt.network.LocationDto
+import com.example.grabt.network.RestaurantDto
+import com.example.grabt.network.RetrofitClient
 
 @Composable
-fun RestaurantListScreen(navController: NavController, restaurantList: List<Restaurant>) {
+fun RestaurantListScreen(navController: NavController) {
+    var restaurantList by remember { mutableStateOf<List<RestaurantDto>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+
+    // Fetch active restaurants from Laravel Web API when the screen opens
+    LaunchedEffect(Unit) {
+        try {
+            val response = RetrofitClient.api.getRestaurants()
+            if (response.isSuccessful && response.body() != null) {
+                restaurantList = response.body()!!
+            }
+        } catch (_: Exception) {
+            // Keep empty list if server is unreachable
+        } finally {
+            isLoading = false
+        }
+    }
+
+    RestaurantListContent(
+        navController = navController,
+        restaurantList = restaurantList,
+        isLoading = isLoading
+    )
+}
+
+@Composable
+fun RestaurantListContent(
+    navController: NavController,
+    restaurantList: List<RestaurantDto>,
+    isLoading: Boolean = false
+) {
     val backgroundColor = Color(0xFFEBE4CF)
     val darkColor = Color(0xFF262630)
     val cardColor = Color(0xFFDBCB9E)
 
     var searchQuery by remember { mutableStateOf("") }
 
-    // Filtrar a lista dinamicamente com base no que o utilizador escreve
+    // Filter restaurants dynamically by search query
     val filteredRestaurants = restaurantList.filter {
-        it.nome.contains(searchQuery, ignoreCase = true)
+        it.name.contains(searchQuery, ignoreCase = true)
     }
 
     Scaffold { innerPadding ->
@@ -47,8 +79,6 @@ fun RestaurantListScreen(navController: NavController, restaurantList: List<Rest
                 .padding(innerPadding)
                 .padding(horizontal = 24.dp)
         ) {
-
-            // --- TOPO COM BOTÃO VOLTAR ---
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -75,11 +105,11 @@ fun RestaurantListScreen(navController: NavController, restaurantList: List<Rest
                 )
             }
 
-            // --- BARRA DE PESQUISA FILTRANTE ---
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Pesquisar restaurantes...", fontWeight = FontWeight.Bold) },
+                singleLine = true,
                 leadingIcon = {
                     Icon(
                         painter = painterResource(id = R.drawable.ic_search),
@@ -103,8 +133,11 @@ fun RestaurantListScreen(navController: NavController, restaurantList: List<Rest
                     .height(56.dp)
             )
 
-            // --- LISTA DINÂMICA DE RESTAURANTES ---
-            if (filteredRestaurants.isEmpty()) {
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = darkColor)
+                }
+            } else if (filteredRestaurants.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Nenhum restaurante encontrado...", fontWeight = FontWeight.Bold, color = darkColor.copy(alpha = 0.6f))
                 }
@@ -132,18 +165,20 @@ fun RestaurantListScreen(navController: NavController, restaurantList: List<Rest
 
 @Composable
 fun RestaurantRowCard(
-    restaurant: Restaurant,
+    restaurant: RestaurantDto,
     cardColor: Color,
     darkColor: Color,
     onClick: () -> Unit
 ) {
-    val logoResource = when (restaurant.nome.lowercase()) {
+    val logoResource = when (restaurant.name.lowercase()) {
         "mcdonald's", "mcdonalds" -> R.drawable.logo_mcd
         "kfc" -> R.drawable.logo_kfc
         "burger king" -> R.drawable.logo_bk
         "pizza hut" -> R.drawable.logo_pizzahut
         else -> R.drawable.logo_grabit
     }
+
+    val cityText = restaurant.location?.let { "${it.city}, ${it.district}" } ?: "Portugal"
 
     Row(
         modifier = Modifier
@@ -156,7 +191,7 @@ fun RestaurantRowCard(
     ) {
         Image(
             painter = painterResource(id = logoResource),
-            contentDescription = "Logo ${restaurant.nome}",
+            contentDescription = "Logo ${restaurant.name}",
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(60.dp)
@@ -168,13 +203,13 @@ fun RestaurantRowCard(
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = restaurant.nome,
+                text = restaurant.name,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = darkColor
             )
             Text(
-                text = "${restaurant.concelho}, ${restaurant.distrito}",
+                text = "$cityText • ⭐ ${restaurant.rating}",
                 fontSize = 13.sp,
                 color = darkColor.copy(alpha = 0.7f),
                 fontWeight = FontWeight.Medium
@@ -191,15 +226,12 @@ fun RestaurantRowCard(
     }
 }
 
-// --- PREVIEW AGORA FUNCIONA A 100% SEM ERROS DE DAO ---
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun RestaurantListScreenPreview() {
-    val dummyNavController = rememberNavController()
     val dummyList = listOf(
-        Restaurant(id = 1, nome = "McDonald's", email = "", password = "", rua = "", codigoPostal = "", concelho = "Beja", distrito = "Beja"),
-        Restaurant(id = 2, nome = "KFC", email = "", password = "", rua = "", codigoPostal = "", concelho = "Beja", distrito = "Beja"),
-        Restaurant(id = 3, nome = "Burger King", email = "", password = "", rua = "", codigoPostal = "", concelho = "Beja", distrito = "Beja")
+        RestaurantDto(id = 1, name = "McDonald's", location = LocationDto(city = "Lisboa", district = "Lisboa")),
+        RestaurantDto(id = 2, name = "KFC", location = LocationDto(city = "Lisboa", district = "Lisboa"))
     )
-    RestaurantListScreen(navController = dummyNavController, restaurantList = dummyList)
+    RestaurantListContent(navController = rememberNavController(), restaurantList = dummyList)
 }

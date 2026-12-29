@@ -1,5 +1,6 @@
 package com.example.grabt.view.client
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,32 +14,64 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import androidx.navigation.compose.rememberNavController
 import com.example.grabt.R
-import com.example.grabt.dao.ClientDao
-import com.example.grabt.model.Client
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import com.example.grabt.UserSession
+import com.example.grabt.auth.AuthManager
+import com.example.grabt.network.ClientDto
+import com.example.grabt.network.RetrofitClient
+import com.example.grabt.network.TopUpRequest
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
-fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: Int) {
+fun ProfileScreen(navController: NavController, clientId: Int) {
     val backgroundColor = Color(0xFFEBE4CF)
     val darkColor = Color(0xFF262630)
     val cardColor = Color(0xFFDBCB9E)
 
     val selectedTab = 4
-
-    val client by clientDao.getClientById(clientId).collectAsState(initial = null)
+    var client by remember { mutableStateOf<ClientDto?>(null) }
     val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    // Load client profile and wallet balance from Laravel Web API
+    LaunchedEffect(clientId) {
+        if (clientId > 0) {
+            try {
+                val response = RetrofitClient.api.getClientById(clientId)
+                if (response.isSuccessful && response.body() != null) {
+                    client = response.body()
+                }
+            } catch (_: Exception) { }
+        }
+    }
+
+    // Add money to virtual wallet via Laravel API
+    fun addBalance(amount: Double) {
+        coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val response = RetrofitClient.api.topUpClient(clientId, TopUpRequest(amount))
+                withContext(Dispatchers.Main) {
+                    if (response.isSuccessful && response.body() != null) {
+                        client = response.body()
+                        Toast.makeText(context, "+${amount.toInt()}€ adicionados à carteira!", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Erro ao ligar ao servidor.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -53,7 +86,6 @@ fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: 
                     onClick = { navController.navigate("client_home") },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor)
                 )
-                // ÍCONE ATUALIZADO PARA O TEU ic_food!
                 NavigationBarItem(
                     icon = { Icon(painter = painterResource(id = R.drawable.ic_food), contentDescription = "Restaurantes", tint = darkColor, modifier = Modifier.size(24.dp)) },
                     label = { Text("Locais", color = darkColor, fontWeight = FontWeight.Bold) },
@@ -65,21 +97,21 @@ fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: 
                     icon = { Icon(painter = painterResource(id = R.drawable.ic_promo), contentDescription = "Promoções", tint = darkColor, modifier = Modifier.size(24.dp)) },
                     label = { Text("Promo", color = darkColor, fontWeight = FontWeight.Bold) },
                     selected = selectedTab == 2,
-                    onClick = { navController.navigate("restaurant_list") },
+                    onClick = { navController.navigate("promo_screen") },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor)
                 )
                 NavigationBarItem(
                     icon = { Icon(painter = painterResource(id = R.drawable.ic_delivery), contentDescription = "Pedidos", tint = darkColor, modifier = Modifier.size(24.dp)) },
                     label = { Text("Pedidos", color = darkColor, fontWeight = FontWeight.Bold) },
                     selected = selectedTab == 3,
-                    onClick = { /* Navegação futura */ },
+                    onClick = { navController.navigate("orders_screen") },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor)
                 )
                 NavigationBarItem(
                     icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) },
                     label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) },
                     selected = selectedTab == 4,
-                    onClick = { /* Já se encontra nesta tela */ },
+                    onClick = { },
                     colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor)
                 )
             }
@@ -93,7 +125,6 @@ fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: 
                 .padding(horizontal = 24.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-
             Text(
                 text = "O Teu Perfil",
                 fontSize = 28.sp,
@@ -128,8 +159,8 @@ fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: 
                 Spacer(modifier = Modifier.width(16.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(text = client?.nome ?: "A carregar...", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
-                    Text(text = client?.email ?: "...", fontSize = 14.sp, color = darkColor.copy(alpha = 0.8f), fontWeight = FontWeight.Medium)
+                    Text(text = client?.name ?: "A carregar...", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, color = darkColor)
+                    Text(text = client?.login?.email ?: "...", fontSize = 14.sp, color = darkColor.copy(alpha = 0.8f), fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -153,7 +184,7 @@ fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: 
             ) {
                 Text(text = "Saldo Disponível", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = darkColor.copy(alpha = 0.8f))
                 Text(
-                    text = String.format("%.2f €", client?.saldo ?: 0.0),
+                    text = String.format("%.2f €", client?.balance ?: 0.0),
                     fontSize = 40.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = darkColor,
@@ -166,28 +197,38 @@ fun ProfileScreen(navController: NavController, clientDao: ClientDao, clientId: 
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    AddBalanceBtn("+ 5€", darkColor, backgroundColor) {
-                        coroutineScope.launch { clientDao.addSaldo(clientId, 5.0) }
-                    }
-                    AddBalanceBtn("+ 10€", darkColor, backgroundColor) {
-                        coroutineScope.launch { clientDao.addSaldo(clientId, 10.0) }
-                    }
-                    AddBalanceBtn("+ 20€", darkColor, backgroundColor) {
-                        coroutineScope.launch { clientDao.addSaldo(clientId, 20.0) }
-                    }
+                    AddBalanceBtn("+ 5€", darkColor, backgroundColor) { addBalance(5.0) }
+                    AddBalanceBtn("+ 10€", darkColor, backgroundColor) { addBalance(10.0) }
+                    AddBalanceBtn("+ 20€", darkColor, backgroundColor) { addBalance(20.0) }
                 }
             }
 
             Spacer(modifier = Modifier.height(32.dp))
 
-            ProfileOptionRow(iconRes = R.drawable.ic_delivery, title = "Histórico de Pedidos", darkColor = darkColor, cardColor = cardColor)
-            // A OPÇÃO MÉTODOS DE PAGAMENTO TAMBÉM USA O TEU NOVO ÍCONE SE QUISERES (aqui deixei o ic_food)
-            ProfileOptionRow(iconRes = R.drawable.ic_food, title = "Métodos de Pagamento", darkColor = darkColor, cardColor = cardColor)
+            ProfileOptionRow(
+                iconRes = R.drawable.ic_delivery,
+                title = "Histórico de Pedidos",
+                darkColor = darkColor,
+                cardColor = cardColor,
+                onClick = { navController.navigate("orders_screen") }
+            )
+            ProfileOptionRow(
+                iconRes = R.drawable.ic_food,
+                title = "Explorar Restaurantes",
+                darkColor = darkColor,
+                cardColor = cardColor,
+                onClick = { navController.navigate("restaurant_list") }
+            )
 
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
-                onClick = { navController.navigate("initial_screen") { popUpTo(0) } },
+                onClick = {
+                    // Sign out from Firebase Auth and clear local session
+                    AuthManager.signOut()
+                    UserSession.clear()
+                    navController.navigate("initial_screen") { popUpTo(0) }
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = darkColor),
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
@@ -217,14 +258,20 @@ fun AddBalanceBtn(text: String, darkColor: Color, textColor: Color, onClick: () 
 }
 
 @Composable
-fun ProfileOptionRow(iconRes: Int, title: String, darkColor: Color, cardColor: Color) {
+fun ProfileOptionRow(
+    iconRes: Int,
+    title: String,
+    darkColor: Color,
+    cardColor: Color,
+    onClick: () -> Unit = {}
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 12.dp)
             .background(cardColor, shape = RoundedCornerShape(16.dp))
             .border(BorderStroke(2.dp, darkColor), shape = RoundedCornerShape(16.dp))
-            .clickable { /* Ação futura */ }
+            .clickable { onClick() }
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -234,4 +281,3 @@ fun ProfileOptionRow(iconRes: Int, title: String, darkColor: Color, cardColor: C
         Text("➔", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = darkColor)
     }
 }
-

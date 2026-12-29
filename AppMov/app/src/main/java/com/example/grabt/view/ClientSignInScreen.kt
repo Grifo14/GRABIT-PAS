@@ -25,18 +25,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 import com.example.grabt.auth.AuthManager
-import com.example.grabt.dao.ClientDao
-import com.example.grabt.dao.DeliveryDao
-import com.example.grabt.dao.RestaurantDao
-import com.example.grabt.model.Client
+import com.example.grabt.network.RegisterRequest
+import com.example.grabt.network.RetrofitClient
 
 @Composable
-fun ClientSignInScreen(
-    clientDao: ClientDao?,
-    deliveryDao: DeliveryDao?,
-    restaurantDao: RestaurantDao?,
-    onNavigateBack: () -> Unit
-) {
+fun ClientSignInScreen(onNavigateBack: () -> Unit) {
     var currentStep by remember { mutableStateOf(1) }
     var errorMessage by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(false) }
@@ -75,35 +68,20 @@ fun ClientSignInScreen(
         Text(text = if (currentStep == 1) "Passo 1 de 2: Dados Pessoais" else "Passo 2 de 2: Morada", style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = titleColor.copy(alpha = 0.7f), modifier = Modifier.padding(bottom = 32.dp))
 
         if (currentStep == 1) {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nome Completo") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (mín. 6 caracteres)") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nome Completo") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password (mín. 6 caracteres)") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
 
             Button(
                 onClick = {
                     val cleanEmail = email.trim()
                     if (name.isBlank() || cleanEmail.isBlank() || password.isBlank()) {
                         errorMessage = "Falta preencher alguns campos!"
-                        return@Button
-                    }
-                    if (password.length < 6) {
+                    } else if (password.length < 6) {
                         errorMessage = "A password deve ter pelo menos 6 caracteres."
-                        return@Button
-                    }
-
-                    coroutineScope.launch(Dispatchers.IO) {
-                        val existsClient = clientDao?.checkEmail(cleanEmail) != null
-                        val existsDelivery = deliveryDao?.checkEmail(cleanEmail) != null
-                        val existsRestaurant = restaurantDao?.checkEmail(cleanEmail) != null
-
-                        withContext(Dispatchers.Main) {
-                            if (existsClient || existsDelivery || existsRestaurant) {
-                                errorMessage = "Este email já está registado na GRAB!T!"
-                            } else {
-                                errorMessage = ""
-                                currentStep = 2
-                            }
-                        }
+                    } else {
+                        errorMessage = ""
+                        currentStep = 2
                     }
                 },
                 modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(16.dp),
@@ -112,10 +90,10 @@ fun ClientSignInScreen(
         }
 
         if (currentStep == 2) {
-            OutlinedTextField(value = street, onValueChange = { street = it }, label = { Text("Rua") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = postalCode, onValueChange = { postalCode = it }, label = { Text("Código Postal") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Concelho") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
-            OutlinedTextField(value = district, onValueChange = { district = it }, label = { Text("Distrito") }, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
+            OutlinedTextField(value = street, onValueChange = { street = it }, label = { Text("Rua") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = postalCode, onValueChange = { postalCode = it }, label = { Text("Código Postal") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Concelho") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            OutlinedTextField(value = district, onValueChange = { district = it }, label = { Text("Distrito") }, singleLine = true, colors = textFieldColors, modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp))
 
             Button(
                 enabled = !isLoading,
@@ -129,27 +107,41 @@ fun ClientSignInScreen(
                     isLoading = true
                     val cleanEmail = email.trim()
 
-                    // Register user account in Firebase Auth first
+                    // Step 1: Create account in Firebase Auth
                     AuthManager.signUp(
                         email = cleanEmail,
                         password = password,
-                        onSuccess = { _ ->
-                            // Save profile (will call Laravel API in Step 4)
+                        onSuccess = { uid ->
+                            // Step 2: Save client profile and address in MySQL via Laravel API
                             coroutineScope.launch(Dispatchers.IO) {
-                                val newClient = Client(
-                                    nome = name.trim(),
-                                    email = cleanEmail,
-                                    password = password,
-                                    rua = street.trim(),
-                                    codigoPostal = postalCode.trim(),
-                                    concelho = city.trim(),
-                                    distrito = district.trim()
-                                )
-                                clientDao?.insert(newClient)
-                                withContext(Dispatchers.Main) {
-                                    isLoading = false
-                                    Toast.makeText(context, "Cliente registado com sucesso!", Toast.LENGTH_LONG).show()
-                                    onNavigateBack()
+                                try {
+                                    val response = RetrofitClient.api.register(
+                                        RegisterRequest(
+                                            role = "Cl",
+                                            name = name.trim(),
+                                            email = cleanEmail,
+                                            password = password,
+                                            firebaseUid = uid,
+                                            district = district.trim(),
+                                            city = city.trim(),
+                                            street = street.trim(),
+                                            postalCode = postalCode.trim()
+                                        )
+                                    )
+                                    withContext(Dispatchers.Main) {
+                                        isLoading = false
+                                        if (response.isSuccessful) {
+                                            Toast.makeText(context, "Cliente registado com sucesso!", Toast.LENGTH_LONG).show()
+                                            onNavigateBack()
+                                        } else {
+                                            errorMessage = "Erro ao registar cliente na API (${response.code()})."
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    withContext(Dispatchers.Main) {
+                                        isLoading = false
+                                        errorMessage = "Erro ao ligar ao servidor Laravel."
+                                    }
                                 }
                             }
                         },
@@ -181,5 +173,5 @@ fun ClientSignInScreen(
 @Preview(showBackground = true, showSystemUi = true)
 @Composable
 fun ClientSignInScreenPreview() {
-    ClientSignInScreen(clientDao = null, deliveryDao = null, restaurantDao = null, onNavigateBack = {})
+    ClientSignInScreen(onNavigateBack = {})
 }

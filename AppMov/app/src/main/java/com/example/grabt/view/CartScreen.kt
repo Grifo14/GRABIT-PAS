@@ -20,10 +20,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import com.example.grabt.dao.ClientDao
-import com.example.grabt.dao.OrderDao
-import com.example.grabt.model.Order
-import com.example.grabt.model.OrderItem
+import com.example.grabt.network.ClientDto
+import com.example.grabt.network.CreateOrderItemRequest
+import com.example.grabt.network.CreateOrderRequest
+import com.example.grabt.network.RetrofitClient
 import com.example.grabt.viewmodel.CartItem
 import com.example.grabt.viewmodel.CartViewModel
 import kotlinx.coroutines.Dispatchers
@@ -34,70 +34,75 @@ import kotlinx.coroutines.withContext
 fun CartScreen(
     navController: NavController,
     cartViewModel: CartViewModel,
-    clientDao: ClientDao,
-    orderDao: OrderDao, // NOVO DAO INJETADO
     clientId: Int
 ) {
     val context = LocalContext.current
     val cartItems by cartViewModel.cartItems.collectAsState()
     val subtotal = cartViewModel.getSubtotal()
-    val client by clientDao.getClientById(clientId).collectAsState(initial = null)
+    var client by remember { mutableStateOf<ClientDto?>(null) }
+    var isSubmitting by remember { mutableStateOf(false) }
 
-    val coroutineScope = rememberCoroutineScope() // PARA O LAUNCH DA COROUTINE
+    val coroutineScope = rememberCoroutineScope()
+
+    // Fetch current client balance from Laravel Web API
+    LaunchedEffect(clientId) {
+        if (clientId > 0) {
+            try {
+                val response = RetrofitClient.api.getClientById(clientId)
+                if (response.isSuccessful && response.body() != null) {
+                    client = response.body()
+                }
+            } catch (_: Exception) { }
+        }
+    }
 
     CartScreenContent(
         cartItems = cartItems,
         subtotal = subtotal,
-        saldoDisponivel = client?.saldo ?: 0.0,
+        availableBalance = client?.balance ?: 0.0,
+        isSubmitting = isSubmitting,
         onBackClick = { navController.popBackStack() },
         onRemoveItem = { id -> cartViewModel.removeItem(id) },
-        onCheckout = { total ->
-            if (client != null && cartItems.isNotEmpty()) {
-                if (client!!.saldo >= total) {
+        onCheckout = {
+            if (cartItems.isEmpty()) {
+                Toast.makeText(context, "O teu carrinho está vazio!", Toast.LENGTH_SHORT).show()
+                return@CartScreenContent
+            }
 
-                    // A MÁGICA DA BASE DE DADOS ACONTECE AQUI!
-                    coroutineScope.launch(Dispatchers.IO) {
-                        // 1. Desconta o saldo da carteira do cliente
-                        clientDao.addSaldo(clientId, -total)
+            if ((client?.balance ?: 0.0) < subtotal) {
+                Toast.makeText(context, "Saldo insuficiente! Vai ao Perfil carregar a tua carteira.", Toast.LENGTH_LONG).show()
+                return@CartScreenContent
+            }
 
-                        // 2. Descobre o Restaurante (através do primeiro item do carrinho)
-                        val idRestaurante = cartItems.first().restauranteId
-
-                        // 3. Cria a Encomenda Geral (Order)
-                        val novaEncomenda = Order(
-                            clienteId = clientId,
-                            restauranteId = idRestaurante,
-                            valorTotal = total,
-                            estado = "Pendente"
-                        )
-                        // Guarda e recebe o ID (Cod_Pedido) gerado!
-                        val idDaEncomenda = orderDao.insertOrder(novaEncomenda).toInt()
-
-                        // 4. Grava cada produto associado a esta Encomenda (OrderItem)
-                        cartItems.forEach { item ->
-                            val novoItem = OrderItem(
-                                pedidoId = idDaEncomenda,
-                                produtoId = item.id,
-                                nomeProduto = item.nome,
-                                quantidade = item.quantidade,
-                                precoNaHora = item.precoUnitario
-                            )
-                            orderDao.insertOrderItem(novoItem)
+            isSubmitting = true
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val request = CreateOrderRequest(
+                        clientId = clientId,
+                        restaurantId = cartItems.first().restauranteId,
+                        items = cartItems.map { item ->
+                            CreateOrderItemRequest(productId = item.id, quantity = item.quantidade)
                         }
+                    )
 
-                        // 5. Volta à interface principal e dá a mensagem de sucesso
-                        withContext(Dispatchers.Main) {
+                    // Send order to Laravel API (deducts stock and wallet balance in MySQL)
+                    val response = RetrofitClient.api.createOrder(request)
+                    withContext(Dispatchers.Main) {
+                        isSubmitting = false
+                        if (response.isSuccessful) {
                             cartViewModel.clearCart()
                             Toast.makeText(context, "Pagamento aprovado! O restaurante já recebeu o pedido.", Toast.LENGTH_LONG).show()
                             navController.navigate("client_home") { popUpTo(0) }
+                        } else {
+                            Toast.makeText(context, "Erro ao finalizar pedido (verifica saldo/stock).", Toast.LENGTH_LONG).show()
                         }
                     }
-
-                } else {
-                    Toast.makeText(context, "Saldo insuficiente! Vai ao Perfil carregar a tua carteira.", Toast.LENGTH_LONG).show()
+                } catch (_: Exception) {
+                    withContext(Dispatchers.Main) {
+                        isSubmitting = false
+                        Toast.makeText(context, "Erro ao ligar ao servidor Laravel.", Toast.LENGTH_LONG).show()
+                    }
                 }
-            } else if (cartItems.isEmpty()) {
-                Toast.makeText(context, "O teu carrinho está vazio!", Toast.LENGTH_SHORT).show()
             }
         }
     )
@@ -107,18 +112,16 @@ fun CartScreen(
 fun CartScreenContent(
     cartItems: List<CartItem>,
     subtotal: Double,
-    saldoDisponivel: Double,
+    availableBalance: Double,
+    isSubmitting: Boolean = false,
     onBackClick: () -> Unit,
     onRemoveItem: (Int) -> Unit,
-    onCheckout: (Double) -> Unit
+    onCheckout: () -> Unit
 ) {
     val backgroundColor = Color(0xFFEBE4CF)
     val darkColor = Color(0xFF262630)
     val cardColor = Color(0xFFDBCB9E)
     val actionRed = Color(0xFFD32F2F)
-
-    val taxaEntrega = if (cartItems.isEmpty()) 0.00 else 1.90
-    val total = subtotal + taxaEntrega
 
     Scaffold(
         bottomBar = {
@@ -134,21 +137,16 @@ fun CartScreenContent(
                     Text("Subtotal", fontWeight = FontWeight.Bold, color = darkColor, fontSize = 16.sp)
                     Text(String.format("%.2f €", subtotal), fontWeight = FontWeight.Bold, color = darkColor, fontSize = 16.sp)
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Taxa de Entrega", fontWeight = FontWeight.Bold, color = darkColor, fontSize = 16.sp)
-                    Text(String.format("%.2f €", taxaEntrega), fontWeight = FontWeight.Bold, color = darkColor, fontSize = 16.sp)
-                }
-                Divider(modifier = Modifier.padding(vertical = 16.dp), color = darkColor, thickness = 2.dp)
+                HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp), color = darkColor, thickness = 2.dp)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("Total a Pagar", fontWeight = FontWeight.ExtraBold, color = darkColor, fontSize = 20.sp)
-                    Text(String.format("%.2f €", total), fontWeight = FontWeight.ExtraBold, color = actionRed, fontSize = 20.sp)
+                    Text(String.format("%.2f €", subtotal), fontWeight = FontWeight.ExtraBold, color = actionRed, fontSize = 20.sp)
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = "Saldo na Carteira: ${String.format("%.2f €", saldoDisponivel)}",
+                    text = "Saldo na Carteira: ${String.format("%.2f €", availableBalance)}",
                     fontWeight = FontWeight.Medium,
                     color = darkColor.copy(alpha = 0.7f),
                     fontSize = 14.sp,
@@ -158,12 +156,13 @@ fun CartScreenContent(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = { onCheckout(total) },
+                    enabled = !isSubmitting,
+                    onClick = onCheckout,
                     colors = ButtonDefaults.buttonColors(containerColor = actionRed),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(60.dp).border(BorderStroke(2.dp, darkColor), shape = RoundedCornerShape(16.dp))
                 ) {
-                    Text("FINALIZAR PEDIDO", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+                    Text(if (isSubmitting) "A ENVIAR..." else "FINALIZAR PEDIDO", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
                 }
             }
         }
@@ -242,7 +241,7 @@ fun CartScreenPreview() {
     CartScreenContent(
         cartItems = mockItems,
         subtotal = 17.80,
-        saldoDisponivel = 25.00,
+        availableBalance = 25.00,
         onBackClick = {},
         onRemoveItem = {},
         onCheckout = {}

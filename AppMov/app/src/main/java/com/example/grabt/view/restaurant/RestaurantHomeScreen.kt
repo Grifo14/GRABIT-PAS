@@ -19,21 +19,36 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.example.grabt.R
-import com.example.grabt.dao.OrderDao
+import com.example.grabt.network.RetrofitClient
 
 @Composable
 fun RestaurantHomeScreen(
     navController: NavController,
-    orderDao: OrderDao,
     restaurantId: Int
 ) {
-    val pendingOrders by orderDao.getOrdersForRestaurantByStatus(restaurantId, "Pendente").collectAsState(initial = emptyList())
-    val ganhosHoje by orderDao.getGanhosHoje(restaurantId).collectAsState(initial = 0.0)
+    var pendingCount by remember { mutableStateOf(0) }
+    var totalEarnings by remember { mutableStateOf(0.0) }
+
+    // Fetch pending order count and earnings from Laravel Web API
+    LaunchedEffect(restaurantId) {
+        if (restaurantId > 0) {
+            try {
+                val ordersRes = RetrofitClient.api.getRestaurantOrders(restaurantId, status = "Pendente")
+                if (ordersRes.isSuccessful && ordersRes.body() != null) {
+                    pendingCount = ordersRes.body()!!.size
+                }
+                val detailRes = RetrofitClient.api.getRestaurantById(restaurantId)
+                if (detailRes.isSuccessful && detailRes.body() != null) {
+                    totalEarnings = detailRes.body()!!.earnings
+                }
+            } catch (_: Exception) { }
+        }
+    }
 
     RestaurantHomeContent(
-        pendingCount = pendingOrders.size,
-        ganhosHoje = ganhosHoje ?: 0.0,
-        onProfileClick = { navController.navigate("restaurant_profile") }, // ATUALIZADO
+        pendingCount = pendingCount,
+        totalEarnings = totalEarnings,
+        onProfileClick = { navController.navigate("restaurant_profile") },
         onOrdersClick = { navController.navigate("restaurant_orders") },
         onMenuClick = { navController.navigate("restaurant_menu_manager") }
     )
@@ -42,8 +57,8 @@ fun RestaurantHomeScreen(
 @Composable
 fun RestaurantHomeContent(
     pendingCount: Int,
-    ganhosHoje: Double,
-    onProfileClick: () -> Unit, // ATUALIZADO
+    totalEarnings: Double,
+    onProfileClick: () -> Unit,
     onOrdersClick: () -> Unit,
     onMenuClick: () -> Unit
 ) {
@@ -55,7 +70,7 @@ fun RestaurantHomeContent(
     Scaffold(
         bottomBar = {
             NavigationBar(containerColor = cardColor, modifier = Modifier.border(BorderStroke(2.dp, darkColor))) {
-                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_home), contentDescription = "Painel", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Painel", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { /* Já estamos aqui */ }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
+                NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_home), contentDescription = "Painel", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Painel", color = darkColor, fontWeight = FontWeight.Bold) }, selected = true, onClick = { }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_delivery), contentDescription = "Pedidos", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Pedidos", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onOrdersClick() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_food), contentDescription = "Menu", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Menu", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onMenuClick() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
                 NavigationBarItem(icon = { Icon(painter = painterResource(id = R.drawable.ic_profile), contentDescription = "Perfil", tint = darkColor, modifier = Modifier.size(24.dp)) }, label = { Text("Perfil", color = darkColor, fontWeight = FontWeight.Bold) }, selected = false, onClick = { onProfileClick() }, colors = NavigationBarItemDefaults.colors(indicatorColor = backgroundColor))
@@ -72,7 +87,7 @@ fun RestaurantHomeContent(
 
             Row(modifier = Modifier.fillMaxWidth().padding(bottom = 32.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 DashboardCard(title = "Pendentes", value = pendingCount.toString(), valueColor = actionRed, darkColor = darkColor, cardColor = cardColor, modifier = Modifier.weight(1f))
-                DashboardCard(title = "Ganhos Hoje", value = String.format("%.2f €", ganhosHoje), valueColor = darkColor, darkColor = darkColor, cardColor = cardColor, modifier = Modifier.weight(1f))
+                DashboardCard(title = "Ganhos Hoje", value = String.format("%.2f €", totalEarnings), valueColor = darkColor, darkColor = darkColor, cardColor = cardColor, modifier = Modifier.weight(1f))
             }
 
             Box(
@@ -99,5 +114,5 @@ fun DashboardCard(title: String, value: String, valueColor: Color, darkColor: Co
 @Preview(showBackground = true)
 @Composable
 fun RestaurantHomeScreenPreview() {
-    RestaurantHomeContent(pendingCount = 2, ganhosHoje = 45.00, onProfileClick = {}, onOrdersClick = {}, onMenuClick = {})
+    RestaurantHomeContent(pendingCount = 2, totalEarnings = 45.00, onProfileClick = {}, onOrdersClick = {}, onMenuClick = {})
 }
